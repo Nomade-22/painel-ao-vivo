@@ -118,7 +118,7 @@ async function handle(req,res){
    const old=await cache.get(key)||{sessaoId:id,points:[]};
    if(req.method==='GET')return res.status(200).json(old);
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
-   const fields=['visualizacoes','cliques','vendas','carrinhos','curtidas','compartilhamentos','seguidoresNovos','espectadoresSimultaneos','duracaoMediaSegundos','gmv'];
+   const fields=['visualizacoes','cliques','vendas','carrinhos','curtidas','compartilhamentos','seguidoresNovos','exibicoesRegistradas','espectadoresSimultaneos','duracaoMediaSegundos','gmv'];
    function cleanMetrics(m){const out={};for(const k of fields){const v=m?.[k];if(k==='gmv'){if(typeof v==='string'&&/^R\$\s*\d[\d.,]*$/.test(v))out[k]=v.slice(0,80)}else if(Number.isSafeInteger(v)&&v>=0)out[k]=v;}return out}
    const observed=Number(body.observadoEm);
    if(!Number.isFinite(observed)||observed<=0||observed>Date.now()+60000)return res.status(400).json({erro:'Horário inválido'});
@@ -139,7 +139,7 @@ async function handle(req,res){
    let applied=false;
    if(current.liveSessaoId===id&&Date.now()-observed<180000){
     const m={...current.liveMetricas};
-    for(const [k,v] of Object.entries(metrics)){if(k==='gmv'){if(!m.gmv)m.gmv=v;}else if(['espectadoresSimultaneos','duracaoMediaSegundos'].includes(k)){if(observed>=Number(old.lastGaugeAt||0))m[k]=v;}else if(m[k]==null||v>=m[k])m[k]=v;}
+    for(const [k,v] of Object.entries(metrics)){const verified=body.metricSources?.[k]?.source==='api_core_stats'&&Number(body.metricSources?.[k]?.at)>0&&Math.abs(observed-Number(body.metricSources[k].at))<=120000;if(k==='gmv'){if(verified||!m.gmv)m.gmv=v;}else if(['espectadoresSimultaneos','duracaoMediaSegundos'].includes(k)){if(observed>=Number(old.lastGaugeAt||0))m[k]=v;}else if(verified||m[k]==null||v>=m[k])m[k]=v;}
     if(fields.some(k=>m[k]!==current.liveMetricas[k])){
      m.atualizadoEm=Math.max(observed,m.atualizadoEm||0);
      await cache.set('estado',{...current,liveMetricas:m,versao:Math.max(Date.now(),current.versao+1)},{ttl:2592000});
@@ -180,6 +180,7 @@ async function handle(req,res){
    const room=/^\d{4,24}$/.test(String(payload.sessaoId||''))?String(payload.sessaoId):null;
    const observed=Number(payload.observadoEm)||Date.now();
    const changed=room&&current.liveSessaoId&&room!==current.liveSessaoId;
+   if(!room&&current.liveSessaoId)return res.status(200).json({ok:true,skipped:true,reason:'Sessão não identificada; dados não vinculados à sessão anterior'});
    if(changed&&observed<current.liveSessaoAt)return res.status(409).json({erro:'Sessão anterior ignorada'});
    if(changed)await cacheLive.set('historico-live-'+current.liveSessaoId,{metricas:current.liveMetricas,eventos:current.liveEventos,encerramentoObservadoEm:Date.now()},{ttl:2592000});
    const baseEvents=changed?[]:current.liveEventos;
@@ -193,10 +194,10 @@ async function handle(req,res){
    for(const field of ['carrinhos','curtidas','compartilhamentos','exibicoesRegistradas','seguidoresNovos'])if(Number.isFinite(metrics[field])&&metrics[field]>=0)updatedMetrics[field]=Math.floor(metrics[field]);
    if(typeof metrics.gmv==='string'&&/^R\$\s*[\d.,]+$/.test(metrics.gmv.trim()))updatedMetrics.gmv=metrics.gmv.trim().slice(0,80);
    if(updatedMetrics.cliques!==current.liveMetricas.cliques||updatedMetrics.vendas!==current.liveMetricas.vendas||updatedMetrics.visualizacoes!==current.liveMetricas.visualizacoes||updatedMetrics.carrinhos!==current.liveMetricas.carrinhos||updatedMetrics.curtidas!==current.liveMetricas.curtidas||updatedMetrics.compartilhamentos!==current.liveMetricas.compartilhamentos||updatedMetrics.exibicoesRegistradas!==current.liveMetricas.exibicoesRegistradas||updatedMetrics.gmv!==current.liveMetricas.gmv)updatedMetrics.atualizadoEm=Date.now();
-   if(!fresh.length&&!changed&&(!room||room===current.liveSessaoId)&&updatedMetrics.seguidoresNovos===current.liveMetricas.seguidoresNovos&&updatedMetrics.atualizadoEm===current.liveMetricas.atualizadoEm)return res.status(200).json({ok:true,novos:0});
+   if(!fresh.length&&!changed&&(!room||room===current.liveSessaoId)&&updatedMetrics.seguidoresNovos===current.liveMetricas.seguidoresNovos&&updatedMetrics.atualizadoEm===current.liveMetricas.atualizadoEm)return res.status(200).json({ok:true,novos:0,storage:cacheLive.mode||(usesDatabase('central-retorno-v1')?'neon':'runtime-cache')});
    const next=cleanCentral({...current,liveMetricas:updatedMetrics,liveSessaoId:room||current.liveSessaoId,liveSessaoAt:room?Math.max(observed,current.liveSessaoAt):current.liveSessaoAt,liveEventos:[...baseEvents,...fresh].slice(-160),versao:Math.max(Date.now(),Number(current.versao||0)+1)});
    await cacheLive.set('estado',next,{ttl:2592000,name:'Central de retorno da live'});
-   return res.status(200).json({ok:true,novos:fresh.length});
+   return res.status(200).json({ok:true,novos:fresh.length,storage:cacheLive.mode||(usesDatabase('central-retorno-v1')?'neon':'runtime-cache')});
   }
   if(req.query?.capture==='1'){
    if(req.method!=='PUT')return res.status(405).json({erro:'Método inválido'});

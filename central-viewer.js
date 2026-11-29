@@ -185,7 +185,9 @@ $('descriptionSelect').addEventListener('submit',async event=>{
  }catch(error){selectionFeedback('⚠ '+(error?.message||'Falha na seleção.'),true);}
  finally{selectionSubmitting=false;$('descriptionShow').disabled=false;}
 });
+let previousStorageMode=null;
 function show(data){
+ if(previousStorageMode!==data.storage){version=null;previousStorageMode=data.storage;}
  snapshot=data;
  $('liveConcurrent').textContent=data.liveMetricas?.espectadoresSimultaneos??'—';
  $('liveWatchAverage').textContent=data.liveMetricas?.duracaoMediaSegundos==null?'—':data.liveMetricas.duracaoMediaSegundos+' s';
@@ -250,7 +252,7 @@ function show(data){
  }else $('mainImage').removeAttribute('src');
 }
 async function poll(){
- try{const response=await fetch('/api/retorno?central=1',{cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);show(await response.json());$('status').textContent='● Retorno conectado · valores antigos sinalizados';}
+ try{const response=await fetch('/api/retorno?central=1',{cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();show(data);$('status').textContent=data.storage==='vercel-contingencia'?'⚠ Retorno temporário · Neon indisponível':'● Retorno conectado · valores antigos sinalizados';}
  catch(e){$('status').textContent='⚠ Sem conexão';console.warn(e);}
 }
 poll();setInterval(()=>{if(!document.hidden)poll();},8000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
