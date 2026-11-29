@@ -45,7 +45,7 @@ function cleanProducts(items) {
     } catch { return ''; }
   };
   return items.slice(0, 200).map(item => ({
-    id: cleanText(item?.id, 80), nome: cleanText(item?.nome, 180),
+    id: /^\d{3,25}$/.test(String(item?.id||''))&&!(typeof item.id==='number'&&!Number.isSafeInteger(item.id))?String(item.id):'', nome: cleanText(item?.nome, 180),
     numero: Number.isInteger(item?.numero) && item.numero > 0 && item.numero <= 200 ? item.numero : null,
     imagem: safeImage(item?.imagem), preco: cleanText(item?.preco, 60),
     precoAnterior: cleanText(item?.precoAnterior, 60),
@@ -80,9 +80,7 @@ function mergeProducts(liveItems, creatorItems) {
     let matches = live.map((p, index) => ({p,index})).filter(({p}) =>
       item.id && p.id === item.id);
     if (!matches.length && target.length >= 12)
-      matches = live.map((p,index)=>({p,index})).filter(({p}) =>
-        normalizeName(p.nome).startsWith(target) ||
-        target.startsWith(normalizeName(p.nome)));
+      matches = live.map((p,index)=>({p,index})).filter(({p}) => (!item.id||!p.id)&&normalizeName(p.nome)===target);
     if (matches.length > 1 && item.preco) {
       const cents = value => {
         const raw = String(value || '').replace(/[^0-9.,]/g,'');
@@ -93,7 +91,7 @@ function mergeProducts(liveItems, creatorItems) {
     }
     if (matches.length === 1) {
       const {p,index} = matches[0];
-      live[index] = {...p, imagem: p.imagem || item.imagem || '',
+      live[index] = {...p,id:p.id||item.id||'',vinculoComercial:p.id&&p.id===item.id?'id_oficial':'titulo_exato_unico', imagem: p.imagem || item.imagem || '',
         cliques:item.cliques ?? p.cliques, ctr:item.ctr ?? p.ctr,
         pedidos:item.pedidos ?? p.pedidos, itensVendidos:item.itensVendidos ?? p.itensVendidos,
         pedidosConfirmados:item.pedidosConfirmados ?? p.pedidosConfirmados,
@@ -129,7 +127,7 @@ function cleanExtras(input) {
   extras.products={
    total:safeNonnegative(p.total,1e6),linhasRecebidas:safeNonnegative(p.linhasRecebidas,1e6),
    linhasInterpretadas:safeNonnegative(p.linhasInterpretadas,100),totalPaginas:safeNonnegative(p.totalPaginas,100),
-    paginasObservadas:(Array.isArray(p.paginasObservadas)?p.paginasObservadas:[]).filter(v=>Number.isInteger(v)&&v>=1&&v<=100).slice(0,30),
+    paginasObservadas:(Array.isArray(p.paginasObservadas)?p.paginasObservadas:[]).filter(v=>Number.isInteger(v)&&v>=0&&v<=100).slice(0,100),
    chavesExemplo:(Array.isArray(p.chavesExemplo)?p.chavesExemplo:[])
     .filter(x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_]{1,35}$/.test(x))
     .slice(0,30),
@@ -185,7 +183,7 @@ function cleanLiveInsights(input){
   else if(k==='coinRecord')out[k]=nums(v,['balance','coins_claimed','times_claimed','total']);
   else if(k==='voucherCounts')out[k]=nums(v,['init_cnt','manual_cnt']);
   else if(k==='vouchers')out[k]={...nums(v,['total']),...bools(v,['has_more']),fields:shape(v.fields),items:(Array.isArray(v.items)?v.items:[]).slice(0,30).map(x=>({...nums(x,['discount','discount_percentage','start_time','end_time','remaining_count','available_count']),...prices(x,['discount_amount','min_spend','face_value'])}))};
-  else if(k==='asked'||k==='bag')out[k]={...nums(v,['total','total_count','max_items','next_offset','received']),...bools(v,['has_more']),fields:shape(v.fields)};
+  else if(k==='asked'||k==='bag')out[k]={...nums(v,['total','total_count','max_items','next_offset','received']),...bools(v,['has_more']),fields:shape(v.fields),...(k==='bag'?{items:(Array.isArray(v.items)?v.items:[]).slice(0,200).filter(x=>typeof x?.id==='string'&&/^\d{3,25}$/.test(x.id)).map(x=>({id:x.id,numero:Number.isInteger(x.numero)&&x.numero>0&&x.numero<=200?x.numero:null,ordemApi:Number.isInteger(x.ordemApi)&&x.ordemApi>0&&x.ordemApi<=200?x.ordemApi:null})),offsets:(Array.isArray(v.offsets)?v.offsets:[]).filter(n=>Number.isInteger(n)&&n>=0&&n<=200).slice(0,100)}:{})};
   else if(k==='safety')out[k]={...bools(v,['allow']),...nums(v,['type'])};
   else if(k==='config')out[k]={...nums(v,['quality_policy','loading_waittime']),...bools(v,['show_coin','show_dashboard','show_sort_item']),speed_test_fields:shape(v.speed_test_fields),push_control_fields:shape(v.push_control_fields)};
   else if(k==='endObserved')out[k]={at:Date.now()};
@@ -212,8 +210,7 @@ function creatorProductUnion(domProducts, apiProducts){
  const result=(Array.isArray(domProducts)?domProducts:[]).map(x=>({...x}));
  for(const item of Array.isArray(apiProducts)?apiProducts:[]){
   const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]/g,'').toLowerCase();
-  const match=result.findIndex(p=>(item.id&&p.id===item.id) ||
-   (norm(item.nome).length>=12 && norm(item.nome)===norm(p.nome)));
+  const exact=result.map((p,i)=>({p,i})).filter(({p})=>item.id&&p.id===item.id);const names=result.map((p,i)=>({p,i})).filter(({p})=>(!p.id||!item.id)&&norm(item.nome).length>=12&&norm(item.nome)===norm(p.nome));const match=exact.length===1?exact[0].i:!exact.length&&names.length===1?names[0].i:-1;
   if(match>=0){
    const old=result[match];
    result[match]={...old,...Object.fromEntries(Object.entries(item).filter(([k,v])=>
@@ -323,10 +320,10 @@ function buildResponse(live, creator, chat, legacy, active) {
     Array.isArray(legacy?.produtos) ? legacy.produtos : [];
   const productsSource = creatorProducts.length && liveProducts.length ? 'live+creator' :
     creatorProducts.length ? 'creator' : liveProducts.length ? 'live' : 'indisponivel';
-  const mergedProducts = mergeProducts(liveProducts, creatorProducts).map(p=>({...p,...(live.insights?.['detail:'+p.id]?{detalhesShopee:live.insights['detail:'+p.id]}:{})}));
+  const bag=live.insights?.bag||{},bagMap=new Map((bag.items||[]).map(p=>[p.id,p]));const mergedProducts = mergeProducts(liveProducts, creatorProducts).map(p=>({...p,numero:bagMap.get(p.id)?.numero??p.numero??null,ordemApi:bagMap.get(p.id)?.ordemApi??null,...(live.insights?.['detail:'+p.id]?{detalhesShopee:live.insights['detail:'+p.id]}:{})}));const m=merged.metricas||{};const rate=(n,d)=>typeof n==='number'&&typeof d==='number'&&d>0?n/d*100:null;const comercial={gmvRealizado:m.gmvBrutoApi??null,gmvConfirmado:m.gmvConfirmadoBrutoApi??null,gmvPago:m.gmvPagoBrutoApi??null,pedidos:m.pedidos??null,itensVendidos:m.itensVendidos??null,confirmacaoPercentual:rate(m.pedidosConfirmados,m.pedidos),pagamentoPercentual:rate(m.pedidosPagos,m.pedidos),pedidosPorVisualizacaoPercentual:rate(m.pedidos,m.visualizacoes)};
   const officialEnd=extra.sessionInfo?.fim;const ended=Number.isFinite(officialEnd)&&officialEnd>0&&officialEnd<=Date.now();
   return {
-    versaoRetorno: '0.8.37', ...merged,
+    versaoRetorno: '0.8.38', ...merged,comercial,sacolinhaCobertura:{idsObservados:bagMap.size,total:bag.total_count??null,numerados:[...bagMap.values()].filter(x=>x.numero!=null).length,completa:typeof bag.total_count==='number'&&bag.total_count===bagMap.size,ordem:'Posição na API não equivale a número oficial da sacolinha',idsSemFicha:[...bagMap.keys()].filter(id=>!mergedProducts.some(p=>p.id===id))},
     // Subtotal verificavel das linhas comerciais recebidas; NAO total da LIVE.
     metricas: {...merged.metricas,
       ...(creatorProducts.some(p=>typeof p.cliques==='number'&&Number.isSafeInteger(p.cliques))
@@ -341,7 +338,7 @@ function buildResponse(live, creator, chat, legacy, active) {
       total:extra.products?.total??creatorProducts.length,
       limitacao:'Subtotal das linhas comerciais recebidas; nao representa o total da LIVE.'
     },
-    sessao: active ? { identificada: true, referencia: sessionLabel(active.id), iniciadaEm: active.createdAt, inicioOficial:extra.sessionInfo?.inicio??null, fimOficial:extra.sessionInfo?.fim??null, estado:ended?'encerrada':live.insights?.endObserved?'encerramento_observado':'não_confirmado', atualizadaEm: active.lastSeenAt } :
+    sessao: active ? { identificada: true, referencia: sessionLabel(active.id), iniciadaEm: extra.sessionInfo?.inicio||active.createdAt, inicioOficial:extra.sessionInfo?.inicio??null,duracaoOficialMs:ended&&extra.sessionInfo?.inicio&&officialEnd>=extra.sessionInfo.inicio?officialEnd-extra.sessionInfo.inicio:null, fimOficial:extra.sessionInfo?.fim??null, estado:ended?'encerrada':live.insights?.endObserved?'encerramento_observado':'não_confirmado', atualizadaEm: active.lastSeenAt } :
       { identificada: false, referencia: null, iniciadaEm: 0 },
     fontes: { live: live.metricas || {}, creator: creator.metricas || {} },
     fontesConectadas: { live: live.heartbeatAt || 0, creator: creator.heartbeatAt || 0 },
@@ -553,7 +550,7 @@ async function handle(req,res){
       ultimoComentarioEm:now,totalNovosComentarios:current.totalNovosComentarios+added
      },{ttl:TTL,name:'Chat Shopee V2J'});
     }
-    return res.status(200).json({ ok: true, versaoRetorno: '0.8.37', storage:cache.mode||(usesDatabase(NAMESPACE)?'neon':'runtime-cache'), novaLive, sessaoIdentificada: !!active, camposAceitos, extrasAceitos, insightsAceitos,
+    return res.status(200).json({ ok: true, versaoRetorno: '0.8.38', storage:cache.mode||(usesDatabase(NAMESPACE)?'neon':'runtime-cache'), novaLive, sessaoIdentificada: !!active, camposAceitos, extrasAceitos, insightsAceitos,
       confirmadosIds, novosComentarios: fresh.length, leituraSuspeita: suspicious,
       produtosAceitos: produtos?.length ?? null, ultimaConfirmacaoEm: now });
   } catch (error) {
