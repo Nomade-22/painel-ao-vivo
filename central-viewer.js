@@ -253,7 +253,7 @@ async function poll(){
  try{const response=await fetch('/api/retorno?central=1',{cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);show(await response.json());$('status').textContent='● Retorno conectado · valores antigos sinalizados';}
  catch(e){$('status').textContent='⚠ Sem conexão';console.warn(e);}
 }
-poll();setInterval(poll,1500);
+poll();setInterval(()=>{if(!document.hidden)poll();},8000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
 
 
 // Exportação local: sem enviar registros para serviços terceiros.

@@ -14,6 +14,7 @@ function cleanTikTokSignal(raw){
  signal.campos=(Array.isArray(raw.campos)?raw.campos:[]).filter(k=>
   typeof k==='string'&&/^[A-Za-z][A-Za-z0-9_]{1,40}$/.test(k)&&
   !/token|cookie|auth|secret|uuid|session|userid|device|sign|password/i.test(k)).slice(0,20);
+ if(raw.kind==='coupon'&&typeof raw.isPinned==='boolean')signal.isPinned=raw.isPinned;
  if(raw.kind==='coupon'&&Number.isInteger(raw.linhas)&&raw.linhas>=0&&raw.linhas<=1000)signal.linhas=raw.linhas;
  if(raw.kind==='trends'&&raw.series&&typeof raw.series==='object'){
   signal.series=Object.fromEntries(TIKTOK_SERIES.filter(k=>
@@ -109,7 +110,7 @@ async function handle(req,res){
  }
  try{
   if(req.query?.prioridade==='1'){
-   const cache=getCache({namespace:'central-retorno-v1'});
+   const cache=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await cache.get('estado')||defaultCentral);
    const id=String(req.method==='GET'?req.query?.sessaoId||current.liveSessaoId||'':req.body?.sessaoId||(typeof req.body==='string'?JSON.parse(req.body).sessaoId:''));
    if(!/^\d{4,24}$/.test(id))return res.status(400).json({erro:'Sessão não identificada'});
@@ -145,14 +146,14 @@ async function handle(req,res){
      applied=true;
     }
    }
-   return res.status(200).json({ok:true,applied,points:next.points.length});
+   return res.status(200).json({ok:true,applied,points:next.points.length,storage:cache.mode||(usesDatabase('central-retorno-v1')?'neon':'runtime-cache')});
   }
   if(req.query?.tiktok_sinais==='1'){
    if(req.method!=='PUT')return res.status(405).json({erro:'Método inválido'});
    const payload=typeof req.body==='string'?JSON.parse(req.body):req.body;
    const sinal=cleanTikTokSignal(payload?.sinal);
    if(!sinal)return res.status(400).json({erro:'Sinal TikTok inválido'});
-   const cache=getCache({namespace:'central-retorno-v1'});
+   const cache=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const previous=await cache.get('tiktok-sinais-v16')||{};
    const current=previous[sinal.kind];
    // Leituras repetidas da mesma resposta apenas renovam o horário da rota.
@@ -166,14 +167,14 @@ async function handle(req,res){
     const state=cleanCentral(await cache.get('estado')||defaultCentral);
     if(state.liveSessaoId===sinal.roomId&&state.liveMetricas.gmv!==sinal.gmv)await cache.set('estado',{...state,liveMetricas:{...state.liveMetricas,gmv:sinal.gmv,atualizadoEm:Date.now()},versao:Math.max(Date.now(),state.versao+1)},{ttl:2592000});
    }
-   await cache.set('tiktok-sinais-v16',next,{ttl:2592000,name:'Diagnóstico das rotas TikTok V2J'});
+   const sameSignal=JSON.stringify({...current,at:0})===JSON.stringify({...sinal,at:0});if(!sameSignal||Date.now()-(current?.at||0)>120000)await cache.set('tiktok-sinais-v16',next,{ttl:2592000,name:'Diagnóstico das rotas TikTok V2J'});
    return res.status(200).json({ok:true,kind:sinal.kind,campos:sinal.campos.length});
   }
   if(req.query?.live==='1'){
    if(req.method!=='PUT')return res.status(405).json({erro:'Método inválido'});
    const payload=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!payload||typeof payload!=='object')return res.status(400).json({erro:'Dados inválidos'});
-   const cacheLive=getCache({namespace:'central-retorno-v1'});
+   const cacheLive=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await cacheLive.get('estado')||defaultCentral);
    const incoming=Array.isArray(payload.eventos)?payload.eventos.slice(-40):[];
    const room=/^\d{4,24}$/.test(String(payload.sessaoId||''))?String(payload.sessaoId):null;
@@ -203,7 +204,7 @@ async function handle(req,res){
    const productUrl=String(payload?.link||'');
    const match=productUrl.match(/^https:\/\/shop\.tiktok\.com\/view\/product\/(\d+)/i);
    if(!match)return res.status(400).json({erro:'Link inválido'});
-   const cacheCapture=getCache({namespace:'central-retorno-v1'});
+   const cacheCapture=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await cacheCapture.get('estado')||defaultCentral);
    const fichaCapturada={id:match[1],link:productUrl.slice(0,500),nome:trim(payload.nome,160),
     descricao:trim(payload.descricao,5000),imagem:typeof payload.imagem==='string'&&/^https:\/\//i.test(payload.imagem)?payload.imagem.slice(0,2000):'',
@@ -230,7 +231,7 @@ async function handle(req,res){
    if(!Array.isArray(payload?.items))return res.status(400).json({erro:'A extensão não enviou uma lista items válida'});
    const incoming=payload.items;
    if(incoming.length>200)return res.status(400).json({erro:'Muitos itens'});
-   const cacheSync=getCache({namespace:'central-retorno-v1'});
+   const cacheSync=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await cacheSync.get('estado')||defaultCentral);
    const manual=new Map(current.catalogo.filter(p=>p.origem==='manual').map(p=>[p.numero,p]));
    const imported=cleanCentral({catalogo:incoming.filter(p=>p&&Number.isInteger(Number(p.numero))&&Number(p.numero)>0&&Number(p.numero)<=999&&typeof p.nome==='string'&&p.nome.trim()).map(p=>({...p,origem:'tiktok'}))}).catalogo;
@@ -257,7 +258,7 @@ async function handle(req,res){
    const merged=[...mergedMap.values()].sort((a,b)=>a.numero-b.numero);
    const next={...current,catalogo:merged.slice(0,200),syncSacola:{at:Date.now(),recebidos:incoming.length,aceitos:imported.length},versao:Math.max(Date.now(),current.versao+1)};
    await cacheSync.set('estado',next,{ttl:2592000,name:'Central de retorno da live'});
-   return res.status(200).json({ok:true,recebidos:imported.length,armazenados:next.catalogo.length,storage:usesDatabase('central-retorno-v1')?'neon':'runtime-cache',versao:next.versao});
+   return res.status(200).json({ok:true,recebidos:imported.length,armazenados:next.catalogo.length,storage:cacheSync.mode||(usesDatabase('central-retorno-v1')?'neon':'runtime-cache'),versao:next.versao});
   }
   // Seleção compartilhada: o retorno altera APENAS o número ativo, sem
   // substituir métricas, comentários, recados ou a sacolinha sincronizada.
@@ -266,7 +267,7 @@ async function handle(req,res){
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
    const numero=Number(body?.numero);
    if(!Number.isInteger(numero)||numero<1||numero>999)return res.status(400).json({erro:'Informe um número de 1 a 999.'});
-   const cacheSelect=getCache({namespace:'central-retorno-v1'});
+   const cacheSelect=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await cacheSelect.get('estado')||defaultCentral);
    if(!current.catalogo.some(p=>p.numero===numero))return res.status(404).json({erro:'Produto #'+numero+' não encontrado na sacolinha V2J. Sincronize ou cadastre o item pelo painel.'});
    if(current.itemAtivo===numero)return res.status(200).json({ok:true,itemAtivo:numero,versao:current.versao,inalterado:true});
@@ -283,7 +284,7 @@ async function handle(req,res){
    const fields=['produto','recado','chat','catalogo','itemAtivo','liveMetricas'];
    const patch=Object.fromEntries(fields.filter(key=>Object.prototype.hasOwnProperty.call(body,key)).map(key=>[key,body[key]]));
    if(!Object.keys(patch).length)return res.status(400).json({erro:'Nenhum campo editável informado'});
-   const centralCache=getCache({namespace:'central-retorno-v1'});
+   const centralCache=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    const current=cleanCentral(await centralCache.get('estado')||defaultCentral);
    if(patch.catalogo!==undefined&&body.baseVersion!==undefined&&Number(body.baseVersion)!==current.versao)return res.status(409).json({erro:'A sacolinha mudou durante a edição. Atualize e tente novamente.'});
    const next=cleanCentral({...current,...patch,
@@ -294,10 +295,10 @@ async function handle(req,res){
    return res.status(200).json({ok:true,versao:next.versao,estado:next});
   }
   if(req.query?.central==='1'){
-   const centralCache=getCache({namespace:'central-retorno-v1'});
+   const centralCache=getCache({namespace:'central-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
    if(req.method==='GET'){
     const [state,signals]=await Promise.all([centralCache.get('estado'),centralCache.get('tiktok-sinais-v16')]);
-    const normalized=cleanCentral(state||defaultCentral);return res.status(200).json({...normalized,sinaisTikTok:signals||{},storage:usesDatabase('central-retorno-v1')?'neon':'runtime-cache'});
+    const normalized=cleanCentral(state||defaultCentral);return res.status(200).json({...normalized,sinaisTikTok:signals||{},storage:centralCache.mode||(usesDatabase('central-retorno-v1')?'neon':'runtime-cache')});
    }
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({erro:'Dados inválidos'});
@@ -306,7 +307,7 @@ async function handle(req,res){
    await centralCache.set('estado',data,{ttl:2592000,name:'Central de retorno da live'});
    return res.status(200).json({ok:true,versao:data.versao});
   }
-  const cache=getCache({namespace:'painel-retorno-v1'});
+  const cache=getCache({namespace:'painel-retorno-v1',readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m)});
   if(req.method==='GET'){
    const state=await cache.get('modo');
    return res.status(200).json({modo:validMode(state?.modo),versao:state?.versao||0});

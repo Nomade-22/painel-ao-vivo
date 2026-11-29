@@ -326,7 +326,7 @@ function buildResponse(live, creator, chat, legacy, active) {
   const mergedProducts = mergeProducts(liveProducts, creatorProducts).map(p=>({...p,...(live.insights?.['detail:'+p.id]?{detalhesShopee:live.insights['detail:'+p.id]}:{})}));
   const officialEnd=extra.sessionInfo?.fim;const ended=Number.isFinite(officialEnd)&&officialEnd>0&&officialEnd<=Date.now();
   return {
-    versaoRetorno: '0.8.36', ...merged,
+    versaoRetorno: '0.8.37', ...merged,
     // Subtotal verificavel das linhas comerciais recebidas; NAO total da LIVE.
     metricas: {...merged.metricas,
       ...(creatorProducts.some(p=>typeof p.cliques==='number'&&Number.isSafeInteger(p.cliques))
@@ -388,7 +388,7 @@ async function handle(req,res){
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'PUT'].includes(req.method)) return res.status(405).json({ erro: 'Método não permitido' });
   try {
-    const cache = getCache({ namespace: NAMESPACE });
+    const cache = getCache({ namespace: NAMESPACE,readOnly:req.method==='GET',onMode:m=>res.setHeader('X-V2J-Storage',m) });
     const legacy = await cache.get('estado') || {};
     let active = await cache.get(ACTIVE_KEY);
     if (req.method === 'GET') {
@@ -401,7 +401,7 @@ async function handle(req,res){
       return res.status(200).json({...buildResponse(
         currentLive || legacySource(fallback, 'live'),
         currentCreator || legacySource(fallback, 'creator'),
-        normalizeChat(currentChat, fallback), fallback, active),storage:usesDatabase(NAMESPACE)?'neon':'runtime-cache'});
+        normalizeChat(currentChat, fallback), fallback, active),storage:cache.mode||(usesDatabase(NAMESPACE)?'neon':'runtime-cache')});
     }
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     if (!body || !['live-shopee', 'creator-shopee'].includes(body.origem) ||
@@ -553,7 +553,7 @@ async function handle(req,res){
       ultimoComentarioEm:now,totalNovosComentarios:current.totalNovosComentarios+added
      },{ttl:TTL,name:'Chat Shopee V2J'});
     }
-    return res.status(200).json({ ok: true, versaoRetorno: '0.8.36', storage:usesDatabase(NAMESPACE)?'neon':'runtime-cache', novaLive, sessaoIdentificada: !!active, camposAceitos, extrasAceitos, insightsAceitos,
+    return res.status(200).json({ ok: true, versaoRetorno: '0.8.37', storage:cache.mode||(usesDatabase(NAMESPACE)?'neon':'runtime-cache'), novaLive, sessaoIdentificada: !!active, camposAceitos, extrasAceitos, insightsAceitos,
       confirmadosIds, novosComentarios: fresh.length, leituraSuspeita: suspicious,
       produtosAceitos: produtos?.length ?? null, ultimaConfirmacaoEm: now });
   } catch (error) {

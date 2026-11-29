@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 let data={produto:{nome:'',descricao:'',preco:'',imagens:[]},recado:'',chat:[],versao:0};
 let busy=false,reading=false;
-function syncInfo(state){const el=$('bagSyncStatus');if(!el)return;const m=state.syncSacola;el.textContent=(state.storage==='neon'?'Banco permanente':'Armazenamento não confirmado')+' · '+(state.catalogo||[]).length+' produtos'+(m?' · Último envio: '+new Date(m.at).toLocaleString('pt-BR')+' · '+m.aceitos+'/'+m.recebidos+' aceitos':' · Aguardando envio da extensão');}
+function syncInfo(state){const el=$('bagSyncStatus');if(!el)return;const m=state.syncSacola;el.textContent=(state.storage==='neon'?'Banco permanente':state.storage==='vercel-contingencia'?'Contingência temporária — não gravada no Neon':'Armazenamento não confirmado')+' · '+(state.catalogo||[]).length+' produtos'+(m?' · Último envio: '+new Date(m.at).toLocaleString('pt-BR')+' · '+m.aceitos+'/'+m.recebidos+' aceitos':' · Aguardando envio da extensão');}
 const status=m=>{$('status').textContent=m;};
 function renderChat(){
  const box=$('chatList');box.replaceChildren();
@@ -72,7 +72,7 @@ async function updateSharedSelection(){
  }catch(e){status('Falha ao consultar sacolinha: '+e.message);}
  finally{reading=false;}
 }
-setInterval(updateSharedSelection,4000);
+setInterval(()=>{if(!document.hidden)updateSharedSelection();},8000);
 $('bagRefresh')?.addEventListener('click',updateSharedSelection);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateSharedSelection()});
 

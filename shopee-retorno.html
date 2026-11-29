@@ -365,6 +365,7 @@ function show(data){
   ['pedidos','🛒 Orders / Pedidos'],['itensVendidos','📦 Items sold / Itens vendidos'],
   ['vendas','💰 Sales / Vendas']
  ];
+ if(data.storage==='vercel-contingencia')el('status').textContent+=' · ⚠️ Contingência temporária (Neon indisponível)';
  el('metricMappingStatus').innerHTML=trackedFields.map(([key,name])=>{
   const source=data.metricaOrigem?.[key],value=data.metricas?.[key];
   const fresh=source&&Date.now()-Number(source.atualizadoEm||0)<120000;
@@ -390,7 +391,7 @@ async function refresh(){
   if(!response.ok)throw Error('HTTP '+response.status);
   show(await response.json());
  }catch(error){el('status').dataset.live='0';el('status').textContent='Não foi possível consultar o retorno: '+error.message;}
- finally{requesting=false;setTimeout(refresh,document.hidden?10000:3000);}
+ finally{requesting=false;setTimeout(refresh,document.hidden?30000:8000);}
 }
 el('export').onclick=()=>{
  if(!snapshot)return;
